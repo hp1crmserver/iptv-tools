@@ -1,0 +1,6 @@
+{
+  "name": "IPTV-Tools",
+  "description": "IPTV-Tools v1.0 — Editor, generador y optimizador de listas M3U con soporte EPG XMLTV, verificador de enlaces caídos, comprobador de velocidad, buscador de duplicados, vista previa de canales y exportación multiformato.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
