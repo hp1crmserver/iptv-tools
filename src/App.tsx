@@ -34,7 +34,11 @@ import type {
 import { createChannelId, extractGroupOrder } from './lib/m3uParser';
 import { autoCategorizeGroup, buildStarterPlaylist, findDuplicates } from './lib/optimizer';
 import { slugifyChannelId } from './lib/epgParser';
-import { checkStreamLink, runStreamSpeedTest } from './lib/api';
+import {
+  checkStreamLink,
+  extractUserAgentFromDirectives,
+  runStreamSpeedTest,
+} from './lib/api';
 import { ChannelsView } from './components/ChannelsView';
 import { GroupsView } from './components/GroupsView';
 import { EpgView } from './components/EpgView';
@@ -355,7 +359,8 @@ export default function App() {
     notify('info', `Verificando ${targets.length} canales...`);
     await Promise.all(
       targets.map(async (ch) => {
-        const res = await checkStreamLink(ch.url);
+        const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+        const res = await checkStreamLink(ch.url, 7000, ua);
         handleUpdateCheckResult(ch.id, res);
       })
     );
@@ -367,7 +372,8 @@ export default function App() {
     if (targets.length === 0) return;
     notify('info', `Midiendo velocidad de ${targets.length} canales...`);
     for (const ch of targets) {
-      const res = await runStreamSpeedTest(ch.url);
+      const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+      const res = await runStreamSpeedTest(ch.url, ua);
       handleUpdateSpeedResult(ch.id, res);
     }
     notify('success', `Medición de velocidad completada (${targets.length} canales).`);

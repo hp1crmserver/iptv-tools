@@ -12,7 +12,12 @@ import {
   Play,
 } from 'lucide-react';
 import type { Channel, LinkCheckResult, SpeedTestResult } from '../types/m3u';
-import { checkStreamLink, formatBytes, runStreamSpeedTest } from '../lib/api';
+import {
+  checkStreamLink,
+  extractUserAgentFromDirectives,
+  formatBytes,
+  runStreamSpeedTest,
+} from '../lib/api';
 
 interface CheckerViewProps {
   channels: Channel[];
@@ -24,7 +29,7 @@ interface CheckerViewProps {
   onNotify: (kind: 'success' | 'error' | 'info', text: string) => void;
 }
 
-type ResultTab = 'all' | 'online' | 'slow' | 'offline' | 'tested_speed';
+type ResultTab = 'all' | 'online' | 'slow' | 'blocked' | 'offline' | 'tested_speed';
 
 export function CheckerView({
   channels,
@@ -68,7 +73,9 @@ export function CheckerView({
     return {
       online,
       slow,
-      offline: offline + blocked,
+      blocked,
+      offline,
+      totalIssues: offline + blocked,
       avgMbps: speedCount > 0 ? speedSum / speedCount : 0,
       speedCount,
     };
@@ -92,7 +99,8 @@ export function CheckerView({
         const idx = cursor++;
         if (idx >= targetChannels.length) break;
         const ch = targetChannels[idx];
-        const res = await checkStreamLink(ch.url, timeoutSec * 1000);
+        const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+        const res = await checkStreamLink(ch.url, timeoutSec * 1000, ua);
         if (!cancelRef.current) {
           onUpdateCheckResult(ch.id, res);
         }
@@ -131,7 +139,8 @@ export function CheckerView({
         if (idx >= targetChannels.length) break;
         const ch = targetChannels[idx];
         setTestingRowId(ch.id);
-        const res = await runStreamSpeedTest(ch.url);
+        const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+        const res = await runStreamSpeedTest(ch.url, ua);
         if (!cancelRef.current) {
           onUpdateSpeedResult(ch.id, res);
         }
@@ -155,8 +164,20 @@ export function CheckerView({
   const handleSingleSpeedTest = async (ch: Channel) => {
     setTestingRowId(ch.id);
     try {
-      const res = await runStreamSpeedTest(ch.url);
+      const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+      const res = await runStreamSpeedTest(ch.url, ua);
       onUpdateSpeedResult(ch.id, res);
+    } finally {
+      setTestingRowId(null);
+    }
+  };
+
+  const handleSingleLinkCheck = async (ch: Channel) => {
+    setTestingRowId(ch.id);
+    try {
+      const ua = extractUserAgentFromDirectives(ch.extraDirectives);
+      const res = await checkStreamLink(ch.url, timeoutSec * 1000, ua);
+      onUpdateCheckResult(ch.id, res);
     } finally {
       setTestingRowId(null);
     }
@@ -178,9 +199,8 @@ export function CheckerView({
     return channels.filter((c) => {
       if (activeTab === 'online') return c.checkResult?.status === 'online';
       if (activeTab === 'slow') return c.checkResult?.status === 'slow';
-      if (activeTab === 'offline') {
-        return c.checkResult?.status === 'offline' || c.checkResult?.status === 'geo_blocked';
-      }
+      if (activeTab === 'blocked') return c.checkResult?.status === 'geo_blocked';
+      if (activeTab === 'offline') return c.checkResult?.status === 'offline';
       if (activeTab === 'tested_speed') return Boolean(c.speedResult);
       return true;
     });
@@ -338,7 +358,7 @@ export function CheckerView({
               />
             </label>
           </div>
-          {summary.offline > 0 && (
+          {summary.totalIssues > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
@@ -346,7 +366,7 @@ export function CheckerView({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <EyeOff className="w-3.5 h-3.5" />
-                Desactivar caídos ({summary.offline})
+                Desactivar no disponibles ({summary.totalIssues})
               </button>
               <button
                 type="button"
@@ -354,7 +374,7 @@ export function CheckerView({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900/60 hover:bg-red-50 dark:hover:bg-red-950/40"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Eliminar caídos ({summary.offline})
+                Eliminar no disponibles ({summary.totalIssues})
               </button>
             </div>
           )}
@@ -442,6 +462,7 @@ export function CheckerView({
               { id: 'all' as const, label: `Todos (${channels.length})` },
               { id: 'online' as const, label: `En línea (${summary.online})` },
               { id: 'slow' as const, label: `Lentos (${summary.slow})` },
+              { id: 'blocked' as const, label: `Restringidos (${summary.blocked})` },
               { id: 'offline' as const, label: `Caídos (${summary.offline})` },
               { id: 'tested_speed' as const, label: `Con velocidad (${summary.speedCount})` },
             ].map((t) => (
@@ -576,6 +597,16 @@ export function CheckerView({
                           aria-label={`Previsualizar ${ch.name}`}
                         >
                           <Play className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testingRowId === ch.id || runningMode !== 'none'}
+                          onClick={() => void handleSingleLinkCheck(ch)}
+                          className="p-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                          title="Verificar este enlace"
+                          aria-label={`Verificar ${ch.name}`}
+                        >
+                          <Activity className="w-3 h-3" />
                         </button>
                         <button
                           type="button"

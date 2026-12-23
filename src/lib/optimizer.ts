@@ -220,12 +220,12 @@ export function buildStarterPlaylist(): Channel[] {
       chno: '2',
     },
     {
-      name: 'Sintel Open Movie FHD',
+      name: 'Mux Test 001 FHD',
       group: 'Cine y Series',
-      url: 'https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8',
-      tvgId: 'sintel.open',
+      url: 'https://test-streams.mux.dev/test_001/stream.m3u8',
+      tvgId: 'mux.test001',
       language: 'en',
-      country: 'NL',
+      country: 'US',
       chno: '3',
     },
     {
@@ -283,12 +283,12 @@ export function buildStarterPlaylist(): Channel[] {
       chno: '9',
     },
     {
-      name: 'Sintel Respaldo (Alt)',
+      name: 'Mux Test 001 Respaldo (Alt)',
       group: 'Cine y Series',
-      url: 'https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8?backup=1',
-      tvgId: 'sintel.open',
+      url: 'https://test-streams.mux.dev/test_001/stream.m3u8?backup=1',
+      tvgId: 'mux.test001',
       language: 'en',
-      country: 'NL',
+      country: 'US',
       chno: '10',
     },
   ];

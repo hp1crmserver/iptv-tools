@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { X, Activity, Gauge, Trash2, Loader2, Play } from 'lucide-react';
 import type { Channel } from '../types/m3u';
 import { ChannelLogo } from './ChannelLogo';
-import { checkStreamLink, formatBytes, runStreamSpeedTest } from '../lib/api';
+import {
+  checkStreamLink,
+  extractUserAgentFromDirectives,
+  formatBytes,
+  runStreamSpeedTest,
+} from '../lib/api';
 
 interface ChannelEditorDrawerProps {
   channel: Channel | null;
@@ -71,7 +76,10 @@ export function ChannelEditorDrawer({
     if (!draft.url.trim()) return;
     setChecking(true);
     try {
-      const result = await checkStreamLink(draft.url.trim());
+      const ua = extractUserAgentFromDirectives(
+        directivesText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      );
+      const result = await checkStreamLink(draft.url.trim(), 7000, ua);
       setDraft((prev) => (prev ? { ...prev, checkResult: result } : null));
     } finally {
       setChecking(false);
@@ -82,7 +90,10 @@ export function ChannelEditorDrawer({
     if (!draft.url.trim()) return;
     setTestingSpeed(true);
     try {
-      const result = await runStreamSpeedTest(draft.url.trim());
+      const ua = extractUserAgentFromDirectives(
+        directivesText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      );
+      const result = await runStreamSpeedTest(draft.url.trim(), ua);
       setDraft((prev) => (prev ? { ...prev, speedResult: result } : null));
     } finally {
       setTestingSpeed(false);

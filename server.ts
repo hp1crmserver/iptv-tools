@@ -19,8 +19,26 @@ app.use((_req, res, next) => {
   next();
 });
 
-const USER_AGENT =
-  'Mozilla/5.0 (compatible; IPTV-Tools/1.0; +M3UPlaylistStudio) AppleWebKit/537.36';
+const PLAYER_USER_AGENTS = [
+  'VLC/3.0.21 LibVLC/3.0.21',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Lavf/60.16.100',
+];
+
+function sanitizeUserAgent(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[\r\n\0]/g, '').trim().slice(0, 256);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function buildUserAgentQueue(customUa?: string | null): string[] {
+  const queue: string[] = [];
+  if (customUa) queue.push(customUa);
+  for (const ua of PLAYER_USER_AGENTS) {
+    if (!queue.includes(ua)) queue.push(ua);
+  }
+  return queue;
+}
 
 // --- SSRF-safe URL validation & manual redirect handling ---
 
@@ -165,8 +183,9 @@ async function safeFetch(
       const response = await fetch(validated.toString(), {
         method: options.method ?? 'GET',
         headers: {
-          'User-Agent': USER_AGENT,
+          'User-Agent': PLAYER_USER_AGENTS[0],
           Accept: '*/*',
+          'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
           ...(options.headers ?? {}),
         },
         redirect: 'manual',
@@ -202,6 +221,74 @@ async function safeFetch(
   }
 
   throw new Error('Demasiadas redirecciones al conectar con el enlace.');
+}
+
+async function fetchWithPlayerFallback(
+  rawUrl: string,
+  options: {
+    customUserAgent?: string | null;
+    timeoutMs?: number;
+    extraHeaders?: Record<string, string>;
+  } = {}
+): Promise<SafeFetchResult> {
+  const agents = buildUserAgentQueue(options.customUserAgent);
+  const timeoutMs = options.timeoutMs ?? 8000;
+  let lastResult: SafeFetchResult | null = null;
+  let lastError: unknown = null;
+
+  for (let i = 0; i < agents.length; i++) {
+    const ua = agents[i];
+    try {
+      const res = await safeFetch(rawUrl, {
+        method: 'GET',
+        timeoutMs,
+        headers: {
+          'User-Agent': ua,
+          ...(options.extraHeaders ?? {}),
+        },
+      });
+      const status = res.response.status;
+      const shouldRetry =
+        status === 400 ||
+        status === 401 ||
+        status === 403 ||
+        status === 405 ||
+        status === 406 ||
+        status === 429 ||
+        status === 501;
+
+      if (!shouldRetry || i === agents.length - 1) {
+        return res;
+      }
+
+      try {
+        await res.response.body?.cancel();
+      } catch {
+        // ignore
+      }
+      lastResult = res;
+    } catch (err) {
+      lastError = err;
+      // Don't retry SSRF / invalid URL / DNS errors across multiple UAs
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        msg.includes('privada') ||
+        msg.includes('no permitida') ||
+        msg.includes('protocolos') ||
+        msg.includes('Formato de URL') ||
+        msg.includes('resolver el dominio') ||
+        msg.includes('credenciales')
+      ) {
+        throw err;
+      }
+      if (i === agents.length - 1) {
+        throw err;
+      }
+    }
+  }
+
+  if (lastResult) return lastResult;
+  throw lastError instanceof Error ? lastError : new Error('No se pudo conectar con el servidor.');
 }
 
 async function readUpToBytes(
@@ -343,11 +430,12 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // Fetch remote M3U/M3U8 or XMLTV EPG file
 app.post('/api/fetch-playlist', async (req: Request, res: Response) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  const customUserAgent = sanitizeUserAgent(req.body?.userAgent);
   const maxBytes = 15 * 1024 * 1024; // 15 MB
 
   try {
-    const { response, finalUrl } = await safeFetch(rawUrl, {
-      method: 'GET',
+    const { response, finalUrl } = await fetchWithPlayerFallback(rawUrl, {
+      customUserAgent,
       timeoutMs: 15000,
     });
 
@@ -386,6 +474,7 @@ app.post('/api/fetch-playlist', async (req: Request, res: Response) => {
 // Check a single stream link for availability, latency, and HLS variants
 app.post('/api/check-link', async (req: Request, res: Response) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  const customUserAgent = sanitizeUserAgent(req.body?.userAgent);
   const timeoutMs =
     typeof req.body?.timeoutMs === 'number'
       ? Math.min(Math.max(req.body.timeoutMs, 2000), 15000)
@@ -394,32 +483,10 @@ app.post('/api/check-link', async (req: Request, res: Response) => {
   const startedAt = performance.now();
 
   try {
-    let result: SafeFetchResult;
-    let usedGetFallback = false;
-
-    try {
-      result = await safeFetch(rawUrl, { method: 'HEAD', timeoutMs });
-      if (result.response.status === 405 || result.response.status === 403 || result.response.status === 400 || result.response.status === 501) {
-        try {
-          await result.response.body?.cancel();
-        } catch {
-          // ignore
-        }
-        usedGetFallback = true;
-        result = await safeFetch(rawUrl, {
-          method: 'GET',
-          headers: { Range: 'bytes=0-32767' },
-          timeoutMs,
-        });
-      }
-    } catch {
-      usedGetFallback = true;
-      result = await safeFetch(rawUrl, {
-        method: 'GET',
-        headers: { Range: 'bytes=0-32767' },
-        timeoutMs,
-      });
-    }
+    const result = await fetchWithPlayerFallback(rawUrl, {
+      customUserAgent,
+      timeoutMs,
+    });
 
     const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
     const httpStatus = result.response.status;
@@ -431,37 +498,21 @@ app.post('/api/check-link', async (req: Request, res: Response) => {
     let isHls = false;
     let variants: HlsVariant[] = [];
 
-    if (httpStatus >= 200 && httpStatus < 400 && isManifestCandidate) {
-      if (!usedGetFallback) {
-        try {
-          await result.response.body?.cancel();
-        } catch {
-          // ignore
-        }
-        const manifestRes = await safeFetch(result.finalUrl, {
-          method: 'GET',
-          timeoutMs,
-        });
-        if (manifestRes.response.ok) {
-          const { bytes } = await readUpToBytes(manifestRes.response, 128 * 1024, 4000);
-          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-          if (text.includes('#EXTM3U')) {
-            isHls = true;
-            variants = parseHlsMasterVariants(text, manifestRes.finalUrl).slice(0, 6);
-          }
-        } else {
-          try {
-            await manifestRes.response.body?.cancel();
-          } catch {
-            // ignore
-          }
-        }
-      } else {
-        const { bytes } = await readUpToBytes(result.response, 128 * 1024, 4000);
+    if (httpStatus >= 200 && httpStatus < 400) {
+      if (isManifestCandidate) {
+        const { bytes } = await readUpToBytes(result.response, 128 * 1024, 3500);
         const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
         if (text.includes('#EXTM3U')) {
           isHls = true;
           variants = parseHlsMasterVariants(text, result.finalUrl).slice(0, 6);
+        }
+      } else {
+        // Read a tiny snippet just to detect extensionless HLS playlists, then close stream immediately
+        const { bytes } = await readUpToBytes(result.response, 4096, 1500);
+        const snippet = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+        if (snippet.startsWith('#EXTM3U')) {
+          isHls = true;
+          variants = parseHlsMasterVariants(snippet, result.finalUrl).slice(0, 6);
         }
       }
     } else {
@@ -477,7 +528,10 @@ app.post('/api/check-link', async (req: Request, res: Response) => {
 
     if (httpStatus === 403 || httpStatus === 451) {
       status = 'geo_blocked';
-      error = httpStatus === 451 ? 'Bloqueado por región o motivo legal (451).' : 'Acceso denegado o geobloqueo (403).';
+      error =
+        httpStatus === 451
+          ? 'Bloqueado por región o motivo legal (451).'
+          : 'Acceso restringido (403 — puede requerir otra IP o User-Agent).';
     } else if (httpStatus >= 400 || httpStatus === 0) {
       status = 'offline';
       error = `Error HTTP ${httpStatus}.`;
@@ -520,13 +574,14 @@ app.post('/api/check-link', async (req: Request, res: Response) => {
 // Real streaming speed & quality tester
 app.post('/api/speed-test', async (req: Request, res: Response) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  const customUserAgent = sanitizeUserAgent(req.body?.userAgent);
   const maxSampleBytes = 1.5 * 1024 * 1024; // 1.5 MB cap
   const maxDownloadMs = 4500;
 
   try {
     const startTtfb = performance.now();
-    const { response, finalUrl } = await safeFetch(rawUrl, {
-      method: 'GET',
+    const { response, finalUrl } = await fetchWithPlayerFallback(rawUrl, {
+      customUserAgent,
       timeoutMs: 9000,
     });
     const ttfbMs = Math.max(1, Math.round(performance.now() - startTtfb));
