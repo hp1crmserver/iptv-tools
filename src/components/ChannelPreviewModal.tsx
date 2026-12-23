@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import {
   X,
   Play,
@@ -102,84 +102,10 @@ export function ChannelPreviewModal({
     };
 
     const looksLikeHls = /\.m3u8?(\?|$)/i.test(url) || url.toLowerCase().includes('m3u8');
+    let cancelled = false;
 
-    if (looksLikeHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 30,
-      });
-      hlsRef.current = hls;
-
-      hls.loadSource(url);
-      hls.attachMedia(video);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        setLoading(false);
-        const parsedLevels: QualityLevel[] = data.levels.map((lvl, idx) => ({
-          index: idx,
-          label: lvl.height
-            ? `${lvl.height}p`
-            : lvl.bitrate
-              ? `${Math.round(lvl.bitrate / 1000)}k`
-              : `Nivel ${idx + 1}`,
-        }));
-        setLevels(parsedLevels);
-        void attemptPlay();
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (!data.fatal) return;
-        setLoading(false);
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          setError(
-            'No se pudo cargar el stream (posible enlace caído, geobloqueo o restricción CORS del servidor).'
-          );
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          setError('Error al decodificar el formato de vídeo del canal.');
-        } else {
-          setError('No fue posible reproducir este enlace en el navegador.');
-        }
-        hls.destroy();
-        hlsRef.current = null;
-      });
-    } else if (looksLikeHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = url;
-      const onLoaded = () => {
-        setLoading(false);
-        void attemptPlay();
-      };
-      const onErr = () => {
-        setLoading(false);
-        setError('El navegador no pudo reproducir este enlace HLS.');
-      };
-      video.addEventListener('loadedmetadata', onLoaded, { once: true });
-      video.addEventListener('error', onErr, { once: true });
-      return () => {
-        video.removeEventListener('loadedmetadata', onLoaded);
-        video.removeEventListener('error', onErr);
-      };
-    } else {
-      video.src = url;
-      const onLoaded = () => {
-        setLoading(false);
-        void attemptPlay();
-      };
-      const onErr = () => {
-        setLoading(false);
-        setError(
-          'Formato no compatible con reproducción web directa o servidor bloqueado por CORS. Puedes probarlo con VLC.'
-        );
-      };
-      video.addEventListener('loadedmetadata', onLoaded, { once: true });
-      video.addEventListener('error', onErr, { once: true });
-      return () => {
-        video.removeEventListener('loadedmetadata', onLoaded);
-        video.removeEventListener('error', onErr);
-      };
-    }
-
-    return () => {
+    const cleanupVideo = () => {
+      cancelled = true;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -187,6 +113,111 @@ export function ChannelPreviewModal({
       video.pause();
       video.removeAttribute('src');
       video.load();
+    };
+
+    if (looksLikeHls) {
+      void import('hls.js')
+        .then(({ default: HlsLib }) => {
+          if (cancelled) return;
+          if (HlsLib.isSupported()) {
+            const hls = new HlsLib({
+              enableWorker: true,
+              lowLatencyMode: true,
+              backBufferLength: 30,
+            });
+            hlsRef.current = hls;
+
+            hls.loadSource(url);
+            hls.attachMedia(video);
+
+            hls.on(HlsLib.Events.MANIFEST_PARSED, (_evt, data) => {
+              if (cancelled) return;
+              setLoading(false);
+              const parsedLevels: QualityLevel[] = data.levels.map((lvl, idx) => ({
+                index: idx,
+                label: lvl.height
+                  ? `${lvl.height}p`
+                  : lvl.bitrate
+                    ? `${Math.round(lvl.bitrate / 1000)}k`
+                    : `Nivel ${idx + 1}`,
+              }));
+              setLevels(parsedLevels);
+              void attemptPlay();
+            });
+
+            hls.on(HlsLib.Events.ERROR, (_evt, data) => {
+              if (cancelled || !data.fatal) return;
+              setLoading(false);
+              if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR) {
+                setError(
+                  'No se pudo cargar el stream (posible enlace caído, geobloqueo o restricción CORS del servidor).'
+                );
+              } else if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR) {
+                setError('Error al decodificar el formato de vídeo del canal.');
+              } else {
+                setError('No fue posible reproducir este enlace en el navegador.');
+              }
+              hls.destroy();
+              hlsRef.current = null;
+            });
+          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url;
+            video.addEventListener(
+              'loadedmetadata',
+              () => {
+                if (!cancelled) {
+                  setLoading(false);
+                  void attemptPlay();
+                }
+              },
+              { once: true }
+            );
+            video.addEventListener(
+              'error',
+              () => {
+                if (!cancelled) {
+                  setLoading(false);
+                  setError('El navegador no pudo reproducir este enlace HLS.');
+                }
+              },
+              { once: true }
+            );
+          } else {
+            setLoading(false);
+            setError('Tu navegador no admite reproducción HLS directa.');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setLoading(false);
+            setError('No se pudo inicializar el reproductor HLS.');
+          }
+        });
+      return cleanupVideo;
+    }
+
+    video.src = url;
+    const onLoaded = () => {
+      if (!cancelled) {
+        setLoading(false);
+        void attemptPlay();
+      }
+    };
+    const onErr = () => {
+      if (!cancelled) {
+        setLoading(false);
+        setError(
+          'Formato no compatible con reproducción web directa o servidor bloqueado por CORS. Puedes probarlo con VLC.'
+        );
+      }
+    };
+    video.addEventListener('loadedmetadata', onLoaded, { once: true });
+    video.addEventListener('error', onErr, { once: true });
+
+    return () => {
+      video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onErr);
+      cleanupVideo();
     };
   }, [target, reloadTick]);
 

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -19,10 +22,22 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Typecheck
         run: npm run lint
 
       - name: Build frontend and server
         run: npm run build
+
+      - name: Verify compiled server bundle
+        run: |
+          test -f dist/index.html
+          test -f dist/server.js
+          node --check dist/server.js
+

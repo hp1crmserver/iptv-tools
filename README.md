@@ -52,6 +52,8 @@ docker run -p 3000:3000 iptv-tools
 - **Start command**: `npm start`
 - **Puerto**: usa automáticamente la variable `PORT` (por defecto `3000`).
 
+> **Nota sobre GitHub Pages**: GitHub Pages solo sirve archivos estáticos y no ejecuta el servidor Node/Express (`dist/server.js`), por lo que las rutas `/api/fetch-playlist`, `/api/check-link` y `/api/speed-test` requieren un servicio compatible con Node.js o Docker como los indicados arriba.
+
 ## Variables de entorno
 
 Copia `.env.example` a `.env` si necesitas personalizar variables:
