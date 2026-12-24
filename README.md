@@ -2,6 +2,30 @@
 
 Editor, generador y optimizador web para listas M3U / M3U8 con backend ligero en Express para evitar bloqueos CORS al descargar listas remotas, verificar enlaces y medir velocidad real de streaming.
 
+## Historial de versiones y evolución de la aplicación
+
+- **v1.0 (23 de diciembre de 2026)**:
+  - Consolidación oficial y renombrado a **IPTV-Tools v1.0**.
+  - Renovación del backend Express con rotación inteligente de User-Agents de reproductores reales (`VLC`, Chrome, `Lavf`) y soporte para directivas `#EXTVLCOPT:http-user-agent` para evitar falsos positivos por bloqueos 403 o restricciones geográficas.
+  - Sistema dual de verificación: comprobación avanzada mediante servidor Node.js (con protección SSRF robusta) y respaldo en navegador para despliegues estáticos en GitHub Pages.
+  - Pestaña independiente para canales restringidos, botón de reverificación individual por enlace y flujos automatizados de CI/CD con GitHub Actions.
+
+- **v0.8 (20 de diciembre de 2026)**:
+  - Soporte completo para carga y mezcla de múltiples listas M3U de forma simultánea con fusión inteligente y prefijos automáticos por origen.
+  - Incorporación del botón de limpieza general ("Limpiar todo") con confirmación de seguridad y persistencia de estado vacío.
+  - Integración del reproductor de vista previa HLS flotante con decodificación adaptativa (`hls.js`), selector de resolución y controles de audio/pantalla completa.
+  - Añadido de herramientas avanzadas de red: inspector de servidores/dominios, divisor de listas por bloques/grupos para Smart TVs y comprobador de velocidad real de streaming en Mbps (con métricas TTFB y tasa de descarga).
+
+- **v0.5 (15 de diciembre de 2026)**:
+  - Integración del analizador de EPG (XMLTV) para sincronización de programación, metadatos y mapeo automático por similitud de nombres.
+  - Ampliación del motor de exportación a múltiples formatos compatibles con Smart TVs y dispositivos móviles (M3U Plus, M3U8, M3U Simple, JSON, XMLTV, CSV, XSPF para VLC, Enigma2 y TXT).
+  - Incorporación de herramientas de normalización y limpieza: conversión masiva `HTTP → HTTPS`, eliminación de parámetros de URL innecesarios y extractor de códigos de país a `tvg-country`.
+
+- **v0.1 / CanalGrid (10 de diciembre de 2026)**:
+  - Lanzamiento del prototipo inicial de la herramienta (desarrollado originalmente como *CanalGrid*).
+  - Arquitectura base en React 19, Vite y Tailwind CSS.
+  - Primeras tablas interactivas de canales y grupos, buscador de duplicados básico y almacenamiento local (`localStorage`).
+
 ## Características principales
 
 - **Editor de canales y grupos**: Tabla editable con búsqueda, filtros por grupo/estado/EPG, ordenamiento, reordenación manual, selección múltiple, edición detallada y botón de vista previa de vídeo HLS/directo.
